@@ -55,7 +55,7 @@ services:
   # installer upload 403s. Test-only credentials for an ephemeral local store,
   # not a real secret.
   s3:
-    image: rustfs/rustfs:1.0.1@sha256:1803faef57627e2d9c2e7d89d655d712ddded5389040054987163043fecb6a3c
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     network_mode: "host"
     environment:
       RUSTFS_ADDRESS: 127.0.0.1:9000
