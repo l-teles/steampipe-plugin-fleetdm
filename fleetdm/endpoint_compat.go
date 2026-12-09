@@ -54,6 +54,13 @@ func is404(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 }
 
+// isGone reports whether err is a *FleetAPIError with a 410 status, which
+// Fleet 5 returns for removed paths.
+func isGone(err error) bool {
+	var apiErr *FleetAPIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusGone
+}
+
 // isInvalidArgument reports whether err is a *FleetAPIError for a rejected
 // parameter: Fleet answers 422, and its docs say 400.
 func isInvalidArgument(err error) bool {
@@ -73,6 +80,8 @@ func isInvalidArgument(err error) bool {
 // definitive signal:
 //   - new path succeeds            -> useNew=true
 //   - new path 404, old succeeds   -> useNew=false
+//   - new path 404, old 410        -> new path's 404 returned, useNew=true
+//     (Fleet 5 answers removed paths with 410)
 //   - new path 404, old also errs  -> old error returned, nothing resolved
 //     (could be a genuine 404 on both generations)
 //   - new path non-404 error       -> error returned, nothing resolved
@@ -92,6 +101,12 @@ func resolveCompat(tryNew, tryOld func() error, cached *bool) (useNew *bool, err
 			return nil, err
 		}
 		if oldErr := tryOld(); oldErr != nil {
+			if isGone(oldErr) {
+				// Fleet 5 removed the old path, so the new path's 404 is a
+				// genuine miss.
+				resolved := true
+				return &resolved, err
+			}
 			return nil, oldErr
 		}
 		resolved := false

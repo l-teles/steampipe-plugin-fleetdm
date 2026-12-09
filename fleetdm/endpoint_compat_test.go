@@ -70,6 +70,16 @@ func TestResolveCompatUncached(t *testing.T) {
 			wantOldCalls: 1,
 		},
 		{
+			// Fleet 5 answers removed old paths with 410: the new 404 is a real miss.
+			name:         "new 404 old 410 returns new 404 and resolves useNew true",
+			newErr:       apiErr(http.StatusNotFound, "fleet not found"),
+			oldErr:       apiErr(http.StatusGone, "removed in Fleet 5"),
+			wantUseNew:   ptr(true),
+			wantErr:      apiErr(http.StatusNotFound, "fleet not found"),
+			wantNewCalls: 1,
+			wantOldCalls: 1,
+		},
+		{
 			name:         "new 401 returns error unresolved without fallback",
 			newErr:       unauthorized,
 			wantErr:      unauthorized,
