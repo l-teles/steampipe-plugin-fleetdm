@@ -3,7 +3,7 @@
 _What's new?_
 
 - Supports FleetDM up to v4.94.0, including servers before and after the teams→fleets and queries→reports rename (tested on Fleet Premium 4.81, 4.82, 4.93 and 4.94, and Fleet Free 4.93).
-- Works with Fleet 5, which removed the old team, query and policy API names. Table and column names are unchanged. The plugin reads the server version and keeps it for an hour per connection (30 seconds after a failed lookup, so it recovers quickly), and only changes its requests where Fleet 4 and Fleet 5 have no common shape:
+- Works with Fleet 5, which removed the old team, query and policy API names. Table and column names are unchanged. The plugin reads the server version and keeps it for an hour per connection. A refused lookup (401, 403 or 404) or an unusable version is also kept for an hour; other failed lookups are retried after 30 seconds. It only changes its requests where Fleet 4 and Fleet 5 have no common shape:
   - `fleetdm_policy` uses `/policies` with `fleet_id` on Fleet 5, and derives `calendar_events_enabled` and `conditional_access_enabled` from Fleet 5's `automation_type` when Fleet does not send the flags themselves.
   - `fleetdm_pack` returns no rows on Fleet 5, which removed packs, including when the server version could not be read.
   - `fleetdm_apple_mdm` reads `/apns`, which every supported version serves.
