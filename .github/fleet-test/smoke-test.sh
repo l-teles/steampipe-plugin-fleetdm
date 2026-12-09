@@ -175,9 +175,17 @@ post_first() {
 }
 post_first "{\"name\": \"smoke-query-$(date +%s)\", \"query\": \"SELECT 1;\"}" reports queries >/dev/null
 post_first "{\"name\": \"smoke-policy-$(date +%s)\", \"query\": \"SELECT 1;\"}" policies global/policies >/dev/null
-if ! post_first "{\"name\": \"smoke-pack-$(date +%s)\"}" packs >/dev/null; then
-  echo "No packs endpoint (Fleet 5 removed packs); not seeding a pack."
-fi
+# Only Fleet 5's 410 for the removed path skips the pack; any other failure is fatal.
+pack_status=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" -X POST "${FLEETDM_URL}/api/v1/fleet/packs" \
+  -d "{\"name\": \"smoke-pack-$(date +%s)\"}")
+case "$pack_status" in
+  2??) ;;
+  410) echo "No packs endpoint (Fleet 5 removed packs); not seeding a pack." ;;
+  *)
+    echo "Seeding a pack failed with HTTP ${pack_status}" >&2
+    exit 1
+    ;;
+esac
 
 failed=0
 # run_check LABEL SQL [WANT]: steampipe can exit 0 on a failed query, so also

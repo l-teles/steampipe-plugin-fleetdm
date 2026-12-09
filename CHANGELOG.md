@@ -3,9 +3,9 @@
 _What's new?_
 
 - Supports FleetDM up to v4.94.0, including servers before and after the teams→fleets and queries→reports rename (tested on Fleet Premium 4.81, 4.82, 4.93 and 4.94, and Fleet Free 4.93).
-- Works with Fleet 5, which removed the old team, query and policy API names. Table and column names are unchanged. The plugin reads the server version once per connection and only changes its requests where Fleet 4 and Fleet 5 have no common shape:
-  - `fleetdm_policy` uses `/policies` with `fleet_id` on Fleet 5, and derives `calendar_events_enabled` and `conditional_access_enabled` from Fleet 5's `automation_type`.
-  - `fleetdm_pack` returns no rows on Fleet 5, which removed packs.
+- Works with Fleet 5, which removed the old team, query and policy API names. Table and column names are unchanged. The plugin reads the server version and keeps it for an hour per connection (30 seconds after a failed lookup, so it recovers quickly), and only changes its requests where Fleet 4 and Fleet 5 have no common shape:
+  - `fleetdm_policy` uses `/policies` with `fleet_id` on Fleet 5, and derives `calendar_events_enabled` and `conditional_access_enabled` from Fleet 5's `automation_type` when Fleet does not send the flags themselves.
+  - `fleetdm_pack` returns no rows on Fleet 5, which removed packs, including when the server version could not be read.
   - `fleetdm_apple_mdm` reads `/apns`, which every supported version serves.
   - `fleetdm_host_summary.mia_count` and `all_linux_count`, `team_id` in the `policies` column of `fleetdm_host` and `fleetdm_host_detail`, `macos_settings` and `macos_setup` in `fleetdm_host_detail.mdm`, and `team_id` in `fleetdm_team.secrets` are filled from the names Fleet 5 sends.
   - JSON columns copied from Fleet as is (for example `fleetdm_config`, `fleetdm_team.mdm` and `fleetdm_activity.details`) carry the key names the server sends, so on Fleet 5 they hold the new names.

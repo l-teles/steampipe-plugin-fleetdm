@@ -243,6 +243,28 @@ func TestPacksSkippedOnFleet5(t *testing.T) {
 	}
 }
 
+// With the version unreadable the plugin asks /packs, and Fleet 5's 410 means
+// no rows rather than an error.
+func TestPacksGoneWithUnknownVersion(t *testing.T) {
+	t.Parallel()
+	f := &fakeFleet{status: http.StatusBadGateway}
+	srv := f.server(t)
+	d := lookupQueryData(t, srv.URL, plugin.KeyColumnEqualsQualMap{
+		"id": &proto.QualValue{Value: &proto.QualValue_Int64Value{Int64Value: 1}},
+	})
+	d.QueryContext = &plugin.QueryContext{} // the list sizes pages from its LIMIT
+	if _, err := listPacks(testCtx(t), d, nil); err != nil {
+		t.Fatalf("listPacks: %v", err)
+	}
+	row, err := getPack(testCtx(t), d, nil)
+	if err != nil || row != nil {
+		t.Fatalf("getPack = %v, %v; want no row", row, err)
+	}
+	if got := f.sent(); len(got) != 2 {
+		t.Errorf("requests = %v, want one list and one get", got)
+	}
+}
+
 func TestGetPackOnFleet4(t *testing.T) {
 	t.Parallel()
 	f := &fakeFleet{version: "4.95.0", routes: map[string]string{"packs/1": `{"pack":{"id":1,"name":"p"}}`}}

@@ -134,6 +134,10 @@ func listPacks(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateData) 
 
 		var response ListPacksResponse
 		if err := client.Get(ctx, "packs", params, &response); err != nil {
+			// Fleet 5 answers 410 when its version could not be read.
+			if isGone(err) {
+				return nil, nil, nil
+			}
 			plugin.Logger(ctx).Error("fleetdm_pack.listPacks", "api_error", err, "page", page, "params", params.Encode())
 			return nil, nil, err
 		}
@@ -162,6 +166,9 @@ func getPack(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateData) (i
 		Pack *Pack `json:"pack"`
 	}
 	if err := client.Get(ctx, fmt.Sprintf("packs/%d", d.EqualsQuals["id"].GetInt64Value()), nil, &response); err != nil {
+		if isGone(err) {
+			return nil, nil
+		}
 		plugin.Logger(ctx).Error("fleetdm_pack.getPack", "api_error", err)
 		return nil, err
 	}

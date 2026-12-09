@@ -202,9 +202,9 @@ const serverVersionCacheKey = "server_version"
 // failing server is not asked again for every page.
 const versionLookupRetry = 30 * time.Second
 
-// serverVersion returns the Fleet version the server reports, looked up once
-// per connection from the authenticated GET /api/v1/fleet/version; "" means
-// unknown. A refusal (401, 403, 404) or an unusable version is cached like a
+// serverVersion returns the Fleet version the server reports, from the
+// authenticated GET /api/v1/fleet/version and cached per connection for an
+// hour; "" means unknown. A refusal (401, 403, 404) or an unusable version is cached like a
 // version, other failures only for versionLookupRetry.
 func (c *FleetDMClient) serverVersion(ctx context.Context, d *plugin.QueryData) string {
 	if v, ok := d.ConnectionCache.Get(ctx, serverVersionCacheKey); ok {
