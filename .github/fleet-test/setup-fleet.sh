@@ -102,12 +102,16 @@ echo "Login successful." >&2
 # 4. Enable Windows MDM so the MDM-gated endpoints (configuration profiles,
 #    MDM summaries) answer. Works because the compose stack provides a
 #    self-signed WSTEP identity cert (see docker-compose.yml). Non-fatal.
+#    Fleet 5 renamed the key to windows_mdm_enabled and rejects the old one.
 # ---------------------------------------------------------------------------
-mdm_http=$(curl -s -o /dev/null -w "%{http_code}" \
-  -X PATCH "${FLEET_URL}/api/v1/fleet/config" \
-  -H "Authorization: Bearer ${token}" \
-  -H "Content-Type: application/json" \
-  -d '{"mdm":{"windows_enabled_and_configured":true}}')
+for key in windows_enabled_and_configured windows_mdm_enabled; do
+  mdm_http=$(curl -s -o /dev/null -w "%{http_code}" \
+    -X PATCH "${FLEET_URL}/api/v1/fleet/config" \
+    -H "Authorization: Bearer ${token}" \
+    -H "Content-Type: application/json" \
+    -d "{\"mdm\":{\"${key}\":true}}")
+  [ "$mdm_http" = "200" ] && break
+done
 if [ "$mdm_http" = "200" ]; then
   echo "Windows MDM enabled." >&2
 else

@@ -59,6 +59,14 @@ jobs:
           - label: v4.82.2 (fleet_id boundary)
             fleet_image: fleetdm/fleet:v4.82.2@sha256:ae433ce0b9760f538fb657d6801628fd0377a57977197d21d8fd469800f54fae
             canary: false
+          # Last Fleet 4 release, which still accepts the old names.
+          - label: v4.95.0 (last Fleet 4)
+            fleet_image: fleetdm/fleet:v4.95.0@sha256:14fe5700b07b448131f87d27480e37005e0943f4a9af8fa3cab2b2fe4988459d
+            canary: false
+          # Fleet 5 removed the old team, query and policy names.
+          - label: v5.0.0
+            fleet_image: fleetdm/fleet:v5.0.0@sha256:3b42e6d9b903a9c6d9ea9ce1f8e1dab00be3a78fdcbcdd6445e36acc7cf34256
+            canary: false
           # Non-blocking and deliberately unpinned: surfaces a breaking Fleet release early.
           - label: latest (canary)
             fleet_image: fleetdm/fleet:latest
