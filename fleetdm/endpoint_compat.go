@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/turbot/steampipe-plugin-sdk/v6/plugin"
 )
@@ -23,7 +25,7 @@ type endpointFamily string
 const (
 	famFleets        endpointFamily = "fleets"         // fleets <- teams
 	famReports       endpointFamily = "reports"        // reports <- queries
-	famFleetPolicies endpointFamily = "fleet_policies" // fleets/%d/policies <- teams/%d/policies
+	famFleetPolicies endpointFamily = "fleet_policies" // fleets/%d/policies <- teams/%d/policies; Fleet 4 only
 	famFleetSecrets  endpointFamily = "fleet_secrets"  // fleets/%d/secrets <- teams/%d/secrets
 	famFleetUsers    endpointFamily = "fleet_users"    // fleets/%d/users <- teams/%d/users
 	famFleet         endpointFamily = "fleet"          // fleets/%d <- teams/%d
@@ -52,6 +54,13 @@ func is404(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 }
 
+// isGone reports whether err is a *FleetAPIError with a 410 status, which
+// Fleet 5 returns for removed paths.
+func isGone(err error) bool {
+	var apiErr *FleetAPIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusGone
+}
+
 // isInvalidArgument reports whether err is a *FleetAPIError for a rejected
 // parameter: Fleet answers 422, and its docs say 400.
 func isInvalidArgument(err error) bool {
@@ -71,6 +80,8 @@ func isInvalidArgument(err error) bool {
 // definitive signal:
 //   - new path succeeds            -> useNew=true
 //   - new path 404, old succeeds   -> useNew=false
+//   - new path 404, old 410        -> new path's 404 returned, useNew=true
+//     (Fleet 5 answers removed paths with 410)
 //   - new path 404, old also errs  -> old error returned, nothing resolved
 //     (could be a genuine 404 on both generations)
 //   - new path non-404 error       -> error returned, nothing resolved
@@ -90,6 +101,12 @@ func resolveCompat(tryNew, tryOld func() error, cached *bool) (useNew *bool, err
 			return nil, err
 		}
 		if oldErr := tryOld(); oldErr != nil {
+			if isGone(oldErr) {
+				// Fleet 5 removed the old path, so the new path's 404 is a
+				// genuine miss.
+				resolved := true
+				return &resolved, err
+			}
 			return nil, oldErr
 		}
 		resolved := false
@@ -149,8 +166,9 @@ func coalesceSlice[T any](newer, older []T) []T {
 // fleetIDParamForVersion returns the query parameter that filters by fleet
 // (formerly team) for a server version. Fleet 4.82 renamed team_id to fleet_id
 // and rejects requests carrying both, but its user list still reads only
-// team_id; every endpoint takes fleet_id from 4.83. team_id stays accepted on
-// every 4.x, so it is the fallback for older or unparseable versions.
+// team_id; every endpoint takes fleet_id from 4.83, and Fleet 5 rejects
+// team_id. team_id stays accepted on every 4.x, so it is the fallback for
+// older or unknown versions.
 func fleetIDParamForVersion(version string) string {
 	major, minor, ok := parseMajorMinor(version)
 	if !ok {
@@ -162,59 +180,81 @@ func fleetIDParamForVersion(version string) string {
 	return "team_id"
 }
 
-// parseMajorMinor reads the leading "major.minor" of a Fleet version.
+// parseMajorMinor reads the major and minor numbers of a Fleet version such
+// as "4.95.0" or "v5.0.0-rc1".
 func parseMajorMinor(version string) (major, minor int, ok bool) {
-	if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err != nil {
+	parts := strings.SplitN(strings.TrimPrefix(strings.TrimSpace(version), "v"), ".", 3)
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || major < 1 {
 		return 0, 0, false
 	}
 	return major, minor, true
 }
 
-// versionBefore reports whether the server is known to run a Fleet older
-// than major.minor; false when its version cannot be read. The version is
-// looked up once per connection.
-func (c *FleetDMClient) versionBefore(ctx context.Context, d *plugin.QueryData, major, minor int) bool {
-	const cacheKey = "server_version"
-	version := ""
-	if v, ok := d.ConnectionCache.Get(ctx, cacheKey); ok {
-		version, _ = v.(string)
-	}
-	if version == "" {
-		var info VersionInfo
-		if err := c.Get(ctx, "version", nil, &info); err != nil {
-			plugin.Logger(ctx).Warn("versionBefore", "version_lookup_error", err)
-			return false
+// serverVersionCacheKey holds the server version in the connection cache.
+const serverVersionCacheKey = "server_version"
+
+// versionLookupRetry is how long a failed version lookup is remembered, so a
+// failing server is not asked again for every page.
+const versionLookupRetry = 30 * time.Second
+
+// serverVersion returns the Fleet version the server reports, from the
+// authenticated GET /api/v1/fleet/version and cached per connection for an
+// hour; "" means unknown. A refusal (401, 403, 404) or an unusable version is cached like a
+// version, other failures only for versionLookupRetry.
+func (c *FleetDMClient) serverVersion(ctx context.Context, d *plugin.QueryData) string {
+	if v, ok := d.ConnectionCache.Get(ctx, serverVersionCacheKey); ok {
+		if s, ok := v.(string); ok {
+			return s
 		}
+	}
+	var info VersionInfo
+	version, ttl := "", time.Hour
+	if err := c.Get(ctx, "version", nil, &info); err != nil {
+		plugin.Logger(ctx).Warn("serverVersion", "version_lookup_error", err)
+		if !isRefusal(err) {
+			ttl = versionLookupRetry
+		}
+	} else if _, _, ok := parseMajorMinor(info.Version); ok {
 		version = info.Version
-		if err := d.ConnectionCache.Set(ctx, cacheKey, version); err != nil {
-			plugin.Logger(ctx).Warn("versionBefore", "connection_cache_set_error", err)
-		}
+	} else {
+		plugin.Logger(ctx).Warn("serverVersion", "unusable_version", info.Version)
 	}
-	got, gotMinor, ok := parseMajorMinor(version)
+	if err := d.ConnectionCache.SetWithTTL(ctx, serverVersionCacheKey, version, ttl); err != nil {
+		plugin.Logger(ctx).Warn("serverVersion", "connection_cache_set_error", err)
+	}
+	return version
+}
+
+// isRefusal reports whether err is a 401, 403 or 404 from Fleet.
+func isRefusal(err error) bool {
+	var apiErr *FleetAPIError
+	return errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized ||
+		apiErr.StatusCode == http.StatusForbidden || apiErr.StatusCode == http.StatusNotFound)
+}
+
+// isFleet5 reports whether the server runs Fleet 5 or later. An unknown
+// version counts as Fleet 4, so Fleet 4 servers keep working as before.
+func (c *FleetDMClient) isFleet5(ctx context.Context, d *plugin.QueryData) bool {
+	major, _, ok := parseMajorMinor(c.serverVersion(ctx, d))
+	return ok && major >= 5
+}
+
+// versionBefore reports whether the server is known to run a Fleet older
+// than major.minor; false when its version is unknown.
+func (c *FleetDMClient) versionBefore(ctx context.Context, d *plugin.QueryData, major, minor int) bool {
+	got, gotMinor, ok := parseMajorMinor(c.serverVersion(ctx, d))
 	return ok && (got < major || (got == major && gotMinor < minor))
 }
 
 // addFleetIDParam sets the fleet/team filter under the name the server
-// expects, resolved once per connection from GET /version.
+// expects for its version.
 func (c *FleetDMClient) addFleetIDParam(ctx context.Context, d *plugin.QueryData, params url.Values, id string) {
-	const cacheKey = "fleet_id_param"
-	name := ""
-	if v, ok := d.ConnectionCache.Get(ctx, cacheKey); ok {
-		name, _ = v.(string)
-	}
-	if name == "" {
-		var info VersionInfo
-		if err := c.Get(ctx, "version", nil, &info); err != nil {
-			// team_id works on every 4.x, so cache it rather than retrying
-			// the lookup on every page.
-			plugin.Logger(ctx).Warn("addFleetIDParam", "version_lookup_error", err)
-		}
-		name = fleetIDParamForVersion(info.Version)
-		if err := d.ConnectionCache.Set(ctx, cacheKey, name); err != nil {
-			plugin.Logger(ctx).Warn("addFleetIDParam", "connection_cache_set_error", err)
-		}
-	}
-	params.Set(name, id)
+	params.Set(fleetIDParamForVersion(c.serverVersion(ctx, d)), id)
 }
 
 // secretsExposed reports whether the connection opted in to secret material

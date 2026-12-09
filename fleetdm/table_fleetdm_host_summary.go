@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/turbot/steampipe-plugin-sdk/v6/grpc/proto"
@@ -26,6 +27,54 @@ type HostSummary struct {
 	DEPAssignErrorCount int             `json:"dep_assign_error_count"`
 	Platforms           json.RawMessage `json:"platforms"`
 	BuiltinLabels       json.RawMessage `json:"builtin_labels"`
+}
+
+// linuxPlatforms is Fleet's HostLinuxOSs list (server/fleet/hosts.go), the
+// platforms Fleet 4 summed into all_linux_count.
+var linuxPlatforms = []string{
+	"linux", "ubuntu", "zorin", "debian", "parrot", "rhel", "centos", "sles", "kali", "gentoo", "amzn", "pop",
+	"arch", "linuxmint", "void", "nixos", "endeavouros", "manjaro", "manjaro-arm", "opensuse-leap",
+	"opensuse-tumbleweed", "tuxedo", "neon", "archarm", "flatcar", "coreos", "cachyos", "omarchy",
+	"amd-ryzen-ai-developer-platform",
+}
+
+// UnmarshalJSON fills mia_count and all_linux_count, which Fleet 5 no longer
+// sends: mia_count was always equal to missing_30_days_count, and
+// all_linux_count is the Linux platforms' share of platforms.
+func (s *HostSummary) UnmarshalJSON(data []byte) error {
+	type hostSummaryJSON HostSummary
+	var raw struct {
+		hostSummaryJSON
+		MIACount      *int `json:"mia_count"`
+		AllLinuxCount *int `json:"all_linux_count"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*s = HostSummary(raw.hostSummaryJSON)
+	s.MIACount = s.Missing30DaysCount
+	if raw.MIACount != nil {
+		s.MIACount = *raw.MIACount
+	}
+	if raw.AllLinuxCount != nil {
+		s.AllLinuxCount = *raw.AllLinuxCount
+		return nil
+	}
+	var platforms []struct {
+		Platform   string `json:"platform"`
+		HostsCount int    `json:"hosts_count"`
+	}
+	if len(s.Platforms) > 0 {
+		if err := json.Unmarshal(s.Platforms, &platforms); err != nil {
+			return err
+		}
+	}
+	for _, p := range platforms {
+		if slices.Contains(linuxPlatforms, p.Platform) {
+			s.AllLinuxCount += p.HostsCount
+		}
+	}
+	return nil
 }
 
 func tableFleetdmHostSummary(ctx context.Context) *plugin.Table {

@@ -11,7 +11,7 @@ import (
 // AppleMDM describes the Apple Push Notification service (APNs) certificate
 // Fleet uses for Apple MDM. When it expires, Apple devices stop receiving
 // MDM commands.
-// Refer to: https://fleetdm.com/docs/rest-api/rest-api#get-apple-mdm
+// Refer to: https://fleetdm.com/docs/rest-api/rest-api#get-apple-push-notification-service-apns
 type AppleMDM struct {
 	CommonName   string    `json:"common_name"`
 	SerialNumber string    `json:"serial_number"`
@@ -42,7 +42,8 @@ func listAppleMDM(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateDat
 		return nil, err
 	}
 	var mdm AppleMDM
-	if err := client.Get(ctx, "mdm/apple", nil, &mdm); err != nil {
+	// GET /apns: Fleet 5 removed its older alias /mdm/apple.
+	if err := client.Get(ctx, "apns", nil, &mdm); err != nil {
 		if handleUnavailableFeature(ctx, d, "fleetdm_apple_mdm", err) {
 			return nil, nil
 		}

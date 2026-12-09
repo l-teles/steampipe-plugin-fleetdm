@@ -42,6 +42,24 @@ type HostPolicy struct {
 	Response              string    `json:"response"` // e.g., "pass", "fail"
 }
 
+// UnmarshalJSON fills team_id from fleet_id, the only name Fleet 5 sends, so
+// the policies column keeps its keys.
+func (p *HostPolicy) UnmarshalJSON(data []byte) error {
+	type hostPolicyJSON HostPolicy
+	var raw struct {
+		hostPolicyJSON
+		FleetID *uint `json:"fleet_id"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*p = HostPolicy(raw.hostPolicyJSON)
+	if p.TeamID == nil {
+		p.TeamID = raw.FleetID
+	}
+	return nil
+}
+
 // HostLabel represents a label applied to a specific host.
 type HostLabel struct {
 	ID                  uint      `json:"id"`

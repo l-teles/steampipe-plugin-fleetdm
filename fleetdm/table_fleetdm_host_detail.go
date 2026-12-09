@@ -29,6 +29,29 @@ type HostMDMDetail struct {
 	Profiles               *json.RawMessage `json:"profiles"`
 }
 
+// UnmarshalJSON fills macos_settings and macos_setup from apple_settings and
+// setup_experience, the only names Fleet 5 sends, so the mdm column keeps its
+// keys.
+func (m *HostMDMDetail) UnmarshalJSON(data []byte) error {
+	type hostMDMDetailJSON HostMDMDetail
+	var raw struct {
+		hostMDMDetailJSON
+		AppleSettings   *json.RawMessage `json:"apple_settings"`
+		SetupExperience *json.RawMessage `json:"setup_experience"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*m = HostMDMDetail(raw.hostMDMDetailJSON)
+	if m.MacOSSettings == nil {
+		m.MacOSSettings = raw.AppleSettings
+	}
+	if m.MacOSSetup == nil {
+		m.MacOSSetup = raw.SetupExperience
+	}
+	return nil
+}
+
 // HostBattery represents a battery on a host.
 type HostBattery struct {
 	CycleCount int    `json:"cycle_count"`
