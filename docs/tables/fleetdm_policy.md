@@ -15,6 +15,7 @@ The `fleetdm_policy` table provides comprehensive insights into policy configura
 
 - **Without `team_id`**: Uses `GET /global/policies` (global policies, no text search support).
 - **With `team_id`**: Uses `GET /teams/:id/policies` (team policies with additional filter support).
+- **On Fleet 5**: Uses `GET /policies`, with `fleet_id` when `team_id` is set. Fleet 5 reports a policy's automation as `automation_type`; `calendar_events_enabled` and `conditional_access_enabled` are derived from it. A policy saved with several automations before Fleet 5 reports only the first one.
 
 Supported key columns:
 

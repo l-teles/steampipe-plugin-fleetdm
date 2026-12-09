@@ -5,7 +5,7 @@ description: "Allows users to query the APNs certificate FleetDM uses for Apple 
 
 # Table: fleetdm_apple_mdm - Query FleetDM Apple MDM using SQL
 
-Fleet uses an Apple Push Notification service (APNs) certificate to manage Apple devices. When it expires, devices stop receiving MDM commands. Uses the `/mdm/apple` API endpoint.
+Fleet uses an Apple Push Notification service (APNs) certificate to manage Apple devices. When it expires, devices stop receiving MDM commands. Uses the `/apns` API endpoint.
 
 ## Table Usage Guide
 

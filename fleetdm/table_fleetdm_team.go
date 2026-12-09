@@ -41,6 +41,24 @@ type TeamSecret struct {
 	TeamID    uint      `json:"team_id"` // This might be redundant if secrets are always nested under a team object
 }
 
+// UnmarshalJSON fills team_id from fleet_id, the only name Fleet 5 sends, so
+// the secrets column keeps its keys.
+func (s *TeamSecret) UnmarshalJSON(data []byte) error {
+	type teamSecretJSON TeamSecret
+	var raw struct {
+		teamSecretJSON
+		FleetID *uint `json:"fleet_id"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*s = TeamSecret(raw.teamSecretJSON)
+	if s.TeamID == 0 && raw.FleetID != nil {
+		s.TeamID = *raw.FleetID
+	}
+	return nil
+}
+
 // TeamUser is a member of a team and their role in it.
 type TeamUser struct {
 	ID         uint    `json:"id"`

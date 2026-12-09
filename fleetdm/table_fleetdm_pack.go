@@ -64,7 +64,7 @@ type GetPackResponse struct {
 func tableFleetdmPack(ctx context.Context) *plugin.Table {
 	return &plugin.Table{
 		Name:        "fleetdm_pack",
-		Description: "Query packs in FleetDM.",
+		Description: "Query packs in FleetDM. Fleet 5 removed packs, so the table has no rows there.",
 		List: &plugin.ListConfig{
 			Hydrate: listPacks,
 			// KeyColumns: plugin.KeyColumnEquals("team_id"), // If API supports filtering by team_id
@@ -97,11 +97,30 @@ func tableFleetdmPack(ctx context.Context) *plugin.Table {
 	}
 }
 
+// packsRemoved reports whether the server runs Fleet 5, which removed packs,
+// logging it once per connection.
+func packsRemoved(ctx context.Context, d *plugin.QueryData, client *FleetDMClient) bool {
+	if !client.isFleet5(ctx, d) {
+		return false
+	}
+	const cacheKey = "unavailable_warned/fleetdm_pack"
+	if _, warned := d.ConnectionCache.Get(ctx, cacheKey); !warned {
+		plugin.Logger(ctx).Warn("fleetdm_pack", "packs_removed_in_fleet_5", true)
+		if err := d.ConnectionCache.Set(ctx, cacheKey, true); err != nil {
+			plugin.Logger(ctx).Warn("fleetdm_pack", "connection_cache_set_error", err)
+		}
+	}
+	return true
+}
+
 func listPacks(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateData) (interface{}, error) {
 	client, err := getClient(ctx, d)
 	if err != nil {
 		plugin.Logger(ctx).Error("fleetdm_pack.listPacks", "connection_error", err)
 		return nil, err
+	}
+	if packsRemoved(ctx, d, client) {
+		return nil, nil
 	}
 
 	err = paginatedList(ctx, d, 100, func(ctx context.Context, page, perPage int) ([]Pack, *ListMeta, error) {
@@ -135,6 +154,9 @@ func getPack(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateData) (i
 	client, err := getClient(ctx, d)
 	if err != nil {
 		return nil, err
+	}
+	if packsRemoved(ctx, d, client) {
+		return nil, nil
 	}
 	var response struct {
 		Pack *Pack `json:"pack"`

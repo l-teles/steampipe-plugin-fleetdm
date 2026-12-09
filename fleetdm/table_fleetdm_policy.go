@@ -50,6 +50,35 @@ type Policy struct {
 	PatchSoftware                json.RawMessage `json:"patch_software"`
 }
 
+// UnmarshalJSON reads calendar_events_enabled and conditional_access_enabled,
+// which Fleet 5's policy endpoints replaced with automation_type. A policy saved
+// with several automations reports only the first in automation_type.
+func (p *Policy) UnmarshalJSON(data []byte) error {
+	type policyJSON Policy
+	var raw struct {
+		policyJSON
+		CalendarEventsEnabled    *bool   `json:"calendar_events_enabled"`
+		ConditionalAccessEnabled *bool   `json:"conditional_access_enabled"`
+		AutomationType           *string `json:"automation_type"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*p = Policy(raw.policyJSON)
+	p.CalendarEventsEnabled = automationEnabled(raw.CalendarEventsEnabled, raw.AutomationType, "calendar")
+	p.ConditionalAccessEnabled = automationEnabled(raw.ConditionalAccessEnabled, raw.AutomationType, "conditional_access")
+	return nil
+}
+
+// automationEnabled returns flag when the server sent it, otherwise whether
+// automationType names the automation.
+func automationEnabled(flag *bool, automationType *string, automation string) bool {
+	if flag != nil {
+		return *flag
+	}
+	return automationType != nil && *automationType == automation
+}
+
 // ListPoliciesResponse is the structure for the list policies API response.
 // Assuming `GET /api/v1/fleet/global/policies` returns `{"policies": [...]}`
 type ListPoliciesResponse struct {
@@ -68,10 +97,11 @@ func tableFleetdmPolicy(ctx context.Context) *plugin.Table {
 		Description: "Information about policies in FleetDM.",
 		List: &plugin.ListConfig{
 			Hydrate: listPolicies,
-			// The API uses two different endpoints:
+			// Fleet 4 uses two endpoints:
 			// - Without team_id: GET /global/policies (supports page, per_page only)
 			// - With team_id:    GET /teams/:id/policies, renamed upstream to
 			//   /fleets/:id/policies (supports query, merge_inherited, page, per_page)
+			// Fleet 5 replaced both with GET /policies, scoped by fleet_id.
 			KeyColumns: []*plugin.KeyColumn{
 				{Name: "id", Require: plugin.Optional},                  // Alone (or with team_id where noted), fetched directly
 				{Name: "filter_search_query", Require: plugin.Optional}, // Maps to API 'query' param (team policies only)
@@ -165,27 +195,39 @@ func listPolicies(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateDat
 			}
 		}
 
-		var response ListPoliciesResponse
-		var getErr error
-		if teamID != nil {
-			// Team-scoped: teams/:id/policies, renamed to fleets/:id/policies.
-			getErr = client.GetCompat(ctx, d, famFleetPolicies, []any{*teamID}, params, &response)
-		} else {
-			// The global endpoint was not renamed.
-			getErr = client.Get(ctx, "global/policies", params, &response)
-		}
+		policies, getErr := getPoliciesPage(ctx, d, client, teamID, params)
 		if getErr != nil {
 			plugin.Logger(ctx).Error("fleetdm_policy.listPolicies", "api_error", getErr, "page", page, "params", params.Encode())
 			return nil, nil, getErr
 		}
 		// The policies endpoints do not document a meta object for pagination.
-		return response.Policies, nil, nil
+		return policies, nil, nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	return nil, nil
+}
+
+// getPoliciesPage fetches one page of the policies of a scope: teamID nil is
+// global. Fleet 5 serves every scope at /policies, scoped by fleet_id.
+func getPoliciesPage(ctx context.Context, d *plugin.QueryData, client *FleetDMClient, teamID *int64, params url.Values) ([]Policy, error) {
+	var response ListPoliciesResponse
+	var err error
+	switch {
+	case client.isFleet5(ctx, d):
+		if teamID != nil {
+			params.Set("fleet_id", strconv.FormatInt(*teamID, 10))
+		}
+		err = client.Get(ctx, "policies", params, &response)
+	case teamID != nil:
+		// Team-scoped: teams/:id/policies, renamed to fleets/:id/policies.
+		err = client.GetCompat(ctx, d, famFleetPolicies, []any{*teamID}, params, &response)
+	default:
+		err = client.Get(ctx, "global/policies", params, &response)
+	}
+	return response.Policies, err
 }
 
 // getPolicy fetches one policy by id, when it is the only filter.
@@ -198,11 +240,15 @@ func getPolicy(ctx context.Context, d *plugin.QueryData, h *plugin.HydrateData) 
 	var response struct {
 		Policy *Policy `json:"policy"`
 	}
-	if err := client.Get(ctx, fmt.Sprintf("global/policies/%d", d.EqualsQuals["id"].GetInt64Value()), nil, &response); err != nil {
+	path := "global/policies/%d"
+	if client.isFleet5(ctx, d) {
+		path = "policies/%d"
+	}
+	if err := client.Get(ctx, fmt.Sprintf(path, d.EqualsQuals["id"].GetInt64Value()), nil, &response); err != nil {
 		plugin.Logger(ctx).Error("fleetdm_policy.getPolicy", "api_error", err)
 		return nil, err
 	}
-	// global/policies/{id} also returns team policies, which the list
+	// Getting a policy by ID also returns team policies, which the list
 	// without team_id does not, so drop them to keep both paths in step.
 	if response.Policy != nil && response.Policy.TeamID == nil && response.Policy.FleetID == nil {
 		return *response.Policy, nil

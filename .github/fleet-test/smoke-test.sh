@@ -60,8 +60,10 @@ stop_service=0
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   if [ -n "${team_id:-}" ]; then
-    curl -s -o /dev/null -X DELETE -H "Authorization: Bearer ${FLEETDM_API_TOKEN}" \
-      "${FLEETDM_URL}/api/v1/fleet/teams/${team_id}" || true
+    for path in fleets teams; do
+      curl -sf -o /dev/null -X DELETE -H "Authorization: Bearer ${FLEETDM_API_TOKEN}" \
+        "${FLEETDM_URL}/api/v1/fleet/${path}/${team_id}" && break
+    done
   fi
   rm -f "$spc" "$spc_ns"
   rm -rf "$plugin_dir"
@@ -159,14 +161,23 @@ curl -sf -o /dev/null -X POST "${FLEETDM_URL}/api/osquery/enroll" -H "Content-Ty
         os_version: {platform: "darwin", name: "macOS", version: "15.0"}}}')"
 
 # Seed objects that a fresh Fleet lacks, so lookups by ID have something to
-# find. These endpoints exist on every supported version.
+# find.
 auth=(-H "Authorization: Bearer ${FLEETDM_API_TOKEN}" -H "Content-Type: application/json")
-curl -sf -o /dev/null "${auth[@]}" -X POST "${FLEETDM_URL}/api/v1/fleet/queries" \
-  -d "{\"name\": \"smoke-query-$(date +%s)\", \"query\": \"SELECT 1;\"}"
-curl -sf -o /dev/null "${auth[@]}" -X POST "${FLEETDM_URL}/api/v1/fleet/global/policies" \
-  -d "{\"name\": \"smoke-policy-$(date +%s)\", \"query\": \"SELECT 1;\"}"
-curl -sf -o /dev/null "${auth[@]}" -X POST "${FLEETDM_URL}/api/v1/fleet/packs" \
-  -d "{\"name\": \"smoke-pack-$(date +%s)\"}"
+# post_first BODY PATH...: POST BODY to the first PATH the server accepts and
+# print the response. Fleet 5 serves only the new names, Fleet 4.81 only the old.
+post_first() {
+  local body="$1" path
+  shift
+  for path in "$@"; do
+    curl -sf "${auth[@]}" -X POST "${FLEETDM_URL}/api/v1/fleet/${path}" -d "$body" && return 0
+  done
+  return 1
+}
+post_first "{\"name\": \"smoke-query-$(date +%s)\", \"query\": \"SELECT 1;\"}" reports queries >/dev/null
+post_first "{\"name\": \"smoke-policy-$(date +%s)\", \"query\": \"SELECT 1;\"}" policies global/policies >/dev/null
+if ! post_first "{\"name\": \"smoke-pack-$(date +%s)\"}" packs >/dev/null; then
+  echo "No packs endpoint (Fleet 5 removed packs); not seeding a pack."
+fi
 
 failed=0
 # run_check LABEL SQL [WANT]: steampipe can exit 0 on a failed query, so also
@@ -256,9 +267,7 @@ team_filter_returns_rows() {
   return 1
 }
 team_id=""
-team_id=$(curl -sf -X POST "${FLEETDM_URL}/api/v1/fleet/teams" \
-  -H "Authorization: Bearer ${FLEETDM_API_TOKEN}" -H "Content-Type: application/json" \
-  -d "{\"name\": \"smoke-$(date +%s)\"}" | jq -r '.team.id // .fleet.id')
+team_id=$(post_first "{\"name\": \"smoke-$(date +%s)\"}" fleets teams | jq -r '.team.id // .fleet.id')
 if ! [[ "$team_id" =~ ^[0-9]+$ ]]; then
   echo "ERROR: could not create a smoke-test team (got '${team_id}')." >&2
   exit 1
